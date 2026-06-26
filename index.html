@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Violin Scale Visualizer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Georgia', serif;
+    background: #1a1a2e;
+    color: #e0e0e0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 2rem;
+  }
+  h1 {
+    font-size: 1.8rem;
+    margin-bottom: 1.5rem;
+    color: #f0d9a0;
+    letter-spacing: 0.05em;
+  }
+  .controls {
+    display: flex;
+    gap: 1rem;
+    margin-bottom: 2rem;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  select {
+    padding: 0.5rem 1rem;
+    font-size: 1rem;
+    border-radius: 6px;
+    border: 1px solid #444;
+    background: #2a2a4a;
+    color: #e0e0e0;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  select:focus { outline: 2px solid #f0d9a0; }
+  button {
+    padding: 0.5rem 1.2rem;
+    font-size: 1rem;
+    border-radius: 6px;
+    border: 1px solid #444;
+    background: #f0d9a0;
+    color: #1a1a2e;
+    cursor: pointer;
+    font-family: inherit;
+    font-weight: bold;
+    transition: background 0.2s;
+  }
+  button:hover { background: #e6c97a; }
+  button:active { background: #d4b566; }
+  canvas { cursor: pointer; }
+  .main-display {
+    display: flex;
+    gap: 3rem;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .fingerboard-container {
+    background: #16213e;
+    border-radius: 12px;
+    padding: 1.5rem;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+  }
+  .fingerboard-container h2, .notation-container h2 {
+    font-size: 1rem;
+    color: #888;
+    margin-bottom: 1rem;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+  }
+  canvas { display: block; cursor: pointer; }
+  .notation-container {
+    background: #16213e;
+    border-radius: 12px;
+    padding: 1.5rem;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+  }
+  .scale-info {
+    margin-top: 1.5rem;
+    text-align: center;
+    color: #999;
+    font-size: 0.9rem;
+    max-width: 700px;
+  }
+  .note-names {
+    margin-top: 1rem;
+    font-size: 1.1rem;
+    color: #f0d9a0;
+    letter-spacing: 0.05em;
+  }
+</style>
+</head>
+<body>
+
+<h1>Violin Scale Visualizer</h1>
+
+<div class="controls">
+  <select id="keySelect"></select>
+  <select id="scaleSelect">
+    <option value="major">Major</option>
+    <option value="natural_minor">Natural Minor</option>
+    <option value="harmonic_minor">Harmonic Minor</option>
+    <option value="melodic_minor">Melodic Minor</option>
+  </select>
+  <select id="octaveSelect">
+    <option value="1">1 Octave</option>
+    <option value="2">2 Octaves</option>
+  </select>
+  <button id="playScale">Play Scale</button>
+</div>
+
+<div class="main-display">
+  <div class="fingerboard-container">
+    <h2>Fingerboard</h2>
+    <canvas id="fingerboard"></canvas>
+  </div>
+  <div class="notation-container">
+    <h2>Notation</h2>
+    <canvas id="notation"></canvas>
+  </div>
+</div>
+
+<div class="scale-info">
+  <div class="note-names" id="noteNames"></div>
+</div>
+
+<script>
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const NOTE_NAMES_FLAT = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+
+const ENHARMONIC_DISPLAY = {
+  'C': 'C', 'C#': 'C#', 'Db': 'Db', 'D': 'D', 'D#': 'D#', 'Eb': 'Eb',
+  'E': 'E', 'F': 'F', 'F#': 'F#', 'Gb': 'Gb', 'G': 'G', 'G#': 'G#',
+  'Ab': 'Ab', 'A': 'A', 'A#': 'A#', 'Bb': 'Bb', 'B': 'B'
+};
+
+const SCALE_INTERVALS = {
+  major: [0,2,4,5,7,9,11],
+  natural_minor: [0,2,3,5,7,8,10],
+  harmonic_minor: [0,2,3,5,7,8,11],
+  melodic_minor: [0,2,3,5,7,9,11]
+};
+
+const KEYS = ['C','G','D','A','E','B','F#','Gb','Db','Ab','Eb','Bb','F'];
+
+const USE_FLATS = new Set(['F','Bb','Eb','Ab','Db','Gb']);
+
+const VIOLIN_STRINGS = [
+  { name: 'G', midi: 55 },
+  { name: 'D', midi: 62 },
+  { name: 'A', midi: 69 },
+  { name: 'E', midi: 76 }
+];
+
+const FINGER_LABELS = ['0', '1', '1', '2', '2', '3', '3', '4', '4', '4', '5', '5', '6'];
+const POSITION_LABELS = ['Open', '1st', 'Low 1st', '2nd', 'High 2nd', '3rd', 'High 3rd', '4th', 'High 4th', 'Ext 4th', '5th', 'High 5th', '6th'];
+
+function noteNameToMidi(name, octave) {
+  let idx = NOTE_NAMES.indexOf(name);
+  if (idx === -1) idx = NOTE_NAMES_FLAT.indexOf(name);
+  if (idx === -1) return -1;
+  return (octave + 1) * 12 + idx;
+}
+
+function midiToNoteName(midi, useFlats) {
+  const names = useFlats ? NOTE_NAMES_FLAT : NOTE_NAMES;
+  return names[midi % 12];
+}
+
+function getScaleNotes(key, scaleType, numOctaves) {
+  const intervals = SCALE_INTERVALS[scaleType];
+  let rootIdx = NOTE_NAMES.indexOf(key);
+  if (rootIdx === -1) rootIdx = NOTE_NAMES_FLAT.indexOf(key);
+  const useFlats = USE_FLATS.has(key);
+
+  const notes = [];
+  for (let oct = 0; oct < numOctaves; oct++) {
+    for (const interval of intervals) {
+      const midiOffset = rootIdx + interval + oct * 12;
+      notes.push({
+        midi: midiOffset,
+        name: midiToNoteName(midiOffset, useFlats)
+      });
+    }
+  }
+  notes.push({
+    midi: rootIdx + numOctaves * 12,
+    name: midiToNoteName(rootIdx, useFlats)
+  });
+  return notes;
+}
+
+function getFingeringsForScale(key, scaleType, numOctaves) {
+  const scaleNotes = getScaleNotes(key, scaleType, numOctaves);
+  const useFlats = USE_FLATS.has(key);
+
+  let rootIdx = NOTE_NAMES.indexOf(key);
+  if (rootIdx === -1) rootIdx = NOTE_NAMES_FLAT.indexOf(key);
+
+  const startOctave = findStartOctave(rootIdx);
+  const startMidi = (startOctave + 1) * 12 + rootIdx;
+
+  const fingerings = [];
+  for (let i = 0; i < scaleNotes.length; i++) {
+    const targetMidi = startMidi + scaleNotes[i].midi - rootIdx;
+    const placement = findBestString(targetMidi);
+    if (placement) {
+      fingerings.push({
+        ...placement,
+        noteName: scaleNotes[i].name,
+        midi: targetMidi,
+        scaleIndex: i
+      });
+    }
+  }
+  return fingerings;
+}
+
+function findStartOctave(rootIdx) {
+  const gString = 55;
+  for (let oct = 2; oct <= 5; oct++) {
+    const midi = (oct + 1) * 12 + rootIdx;
+    if (midi >= gString && midi <= gString + 24) return oct;
+  }
+  return 3;
+}
+
+function findBestString(targetMidi) {
+  let best = null;
+  for (let s = 0; s < VIOLIN_STRINGS.length; s++) {
+    const fret = targetMidi - VIOLIN_STRINGS[s].midi;
+    if (fret >= 0 && fret <= 12) {
+      if (!best || fret < best.position || (fret === best.position && s > best.stringIdx)) {
+        best = { stringIdx: s, position: fret, stringName: VIOLIN_STRINGS[s].name };
+      }
+    }
+  }
+  return best;
+}
+
+function drawFingerboard(fingerings) {
+  const canvas = document.getElementById('fingerboard');
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+
+  const numPositions = 8;
+  const stringSpacing = 36;
+  const positionHeight = 50;
+  const topMargin = 50;
+  const leftMargin = 50;
+  const rightMargin = 30;
+
+  const width = leftMargin + (VIOLIN_STRINGS.length - 1) * stringSpacing + rightMargin;
+  const height = topMargin + numPositions * positionHeight + 40;
+
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  canvas.style.width = width + 'px';
+  canvas.style.height = height + 'px';
+  ctx.scale(dpr, dpr);
+
+  ctx.fillStyle = '#16213e';
+  ctx.fillRect(0, 0, width, height);
+
+  // Draw fingerboard background
+  const fbLeft = leftMargin - 15;
+  const fbRight = leftMargin + (VIOLIN_STRINGS.length - 1) * stringSpacing + 15;
+  const fbTop = topMargin - 10;
+  const fbBottom = topMargin + numPositions * positionHeight + 10;
+
+  const grad = ctx.createLinearGradient(fbLeft, 0, fbRight, 0);
+  grad.addColorStop(0, '#2c1810');
+  grad.addColorStop(0.5, '#3d2317');
+  grad.addColorStop(1, '#2c1810');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.roundRect(fbLeft, fbTop, fbRight - fbLeft, fbBottom - fbTop, 8);
+  ctx.fill();
+
+  // Draw nut
+  ctx.fillStyle = '#f5f0e0';
+  ctx.fillRect(fbLeft, topMargin - 3, fbRight - fbLeft, 5);
+
+  // Draw fret lines
+  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i <= numPositions; i++) {
+    const y = topMargin + i * positionHeight;
+    ctx.beginPath();
+    ctx.moveTo(fbLeft, y);
+    ctx.lineTo(fbRight, y);
+    ctx.stroke();
+  }
+
+  // Position labels
+  ctx.fillStyle = '#666';
+  ctx.font = '10px Georgia';
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= numPositions; i++) {
+    const y = topMargin + i * positionHeight;
+    if (i < POSITION_LABELS.length) {
+      ctx.fillText(i.toString(), leftMargin - 22, y + 4);
+    }
+  }
+
+  // Draw strings
+  const stringColors = ['#c0a060', '#d0b070', '#e0c888', '#f0dca0'];
+  const stringWidths = [2.5, 2, 1.5, 1.2];
+  for (let s = 0; s < VIOLIN_STRINGS.length; s++) {
+    const x = leftMargin + s * stringSpacing;
+    ctx.strokeStyle = stringColors[s];
+    ctx.lineWidth = stringWidths[s];
+    ctx.beginPath();
+    ctx.moveTo(x, topMargin);
+    ctx.lineTo(x, fbBottom);
+    ctx.stroke();
+
+    // String name
+    ctx.fillStyle = '#f0d9a0';
+    ctx.font = 'bold 13px Georgia';
+    ctx.textAlign = 'center';
+    ctx.fillText(VIOLIN_STRINGS[s].name, x, topMargin - 18);
+  }
+
+  // Draw finger positions
+  const colors = [
+    '#e74c3c', '#e67e22', '#f1c40f', '#2ecc71',
+    '#3498db', '#9b59b6', '#1abc9c', '#e91e63'
+  ];
+
+  fingerings.forEach((f, i) => {
+    const x = leftMargin + f.stringIdx * stringSpacing;
+    const y = f.position === 0 ? topMargin : topMargin + f.position * positionHeight - positionHeight / 2;
+
+    const color = colors[i % colors.length];
+
+    // Glow
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 10;
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, 13, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+
+    // Note label
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 10px Georgia';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(f.noteName, x, y);
+
+    // Scale degree number
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.font = '8px Georgia';
+    ctx.fillText((f.scaleIndex % 7) + 1, x + 17, y);
+  });
+}
+
+function drawNotation(fingerings, key, scaleType) {
+  const canvas = document.getElementById('notation');
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+
+  const noteSpacing = 36;
+  const leftMargin = 70;
+  const rightMargin = 30;
+  const width = leftMargin + fingerings.length * noteSpacing + rightMargin;
+  const height = 200;
+
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  canvas.style.width = width + 'px';
+  canvas.style.height = height + 'px';
+  ctx.scale(dpr, dpr);
+
+  ctx.fillStyle = '#16213e';
+  ctx.fillRect(0, 0, width, height);
+
+  const staffTop = 60;
+  const lineSpacing = 12;
+
+  // Draw staff lines
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 5; i++) {
+    const y = staffTop + i * lineSpacing;
+    ctx.beginPath();
+    ctx.moveTo(leftMargin - 30, y);
+    ctx.lineTo(width - rightMargin, y);
+    ctx.stroke();
+  }
+
+  // Treble clef (simplified)
+  ctx.fillStyle = '#f0d9a0';
+  ctx.font = '64px serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('𝄞', leftMargin - 30, staffTop + 2.2 * lineSpacing);
+
+  // Key signature
+  const sharps = ['F','C','G','D','A','E','B'];
+  const flats = ['B','E','A','D','G','C','F'];
+  const sharpKeys = {'G':1,'D':2,'A':3,'E':4,'B':5,'F#':6};
+  const flatKeys = {'F':1,'Bb':2,'Eb':3,'Ab':4,'Db':5,'Gb':6};
+
+  let keySigX = leftMargin + 10;
+  const sharpPositions = [0, 1.5, -0.5, 1, 2.5, 0.5, 2]; // staff positions from top
+  const flatPositions = [2, 0.5, 2.5, 1, 3, 1.5, 3.5];
+
+  if (sharpKeys[key]) {
+    ctx.fillStyle = '#f0d9a0';
+    ctx.font = '18px serif';
+    for (let i = 0; i < sharpKeys[key]; i++) {
+      const y = staffTop + sharpPositions[i] * lineSpacing / 2 * 2;
+      ctx.fillText('♯', keySigX + i * 10, y + 5);
+    }
+    keySigX += sharpKeys[key] * 10 + 10;
+  } else if (flatKeys[key]) {
+    ctx.fillStyle = '#f0d9a0';
+    ctx.font = '18px serif';
+    for (let i = 0; i < flatKeys[key]; i++) {
+      const y = staffTop + flatPositions[i] * lineSpacing / 2 * 2;
+      ctx.fillText('♭', keySigX + i * 10, y + 5);
+    }
+    keySigX += flatKeys[key] * 10 + 10;
+  }
+
+  // Map note to staff position (from top of staff)
+  // Top line is F5, each step down is next note
+  // Staff position: 0 = F5 (top line), increasing = lower
+  const NOTE_STAFF_MAP = { 'C': 0, 'D': 1, 'E': 2, 'F': 3, 'G': 4, 'A': 5, 'B': 6 };
+
+  function midiToStaffY(midi) {
+    const octave = Math.floor(midi / 12) - 1;
+    const noteIdx = midi % 12;
+    const baseName = NOTE_NAMES[noteIdx].replace('#','').replace('b','');
+    let name = baseName;
+    if (NOTE_NAMES[noteIdx].includes('#') || NOTE_NAMES_FLAT[noteIdx].includes('b')) {
+      if (noteIdx === 1) name = 'C'; // C#/Db
+      else if (noteIdx === 3) name = 'D'; // D#/Eb
+      else if (noteIdx === 6) name = 'F'; // F#/Gb
+      else if (noteIdx === 8) name = 'G'; // G#/Ab
+      else if (noteIdx === 10) name = 'A'; // A#/Bb
+    }
+
+    // B4 is middle of staff (3rd line from top)
+    // Reference: B4 = staff position 6 (below 3rd line)
+    // E5 = top space, F5 = top line = position 0
+    const refMidi = 71; // B4
+    const refPosition = 6; // 3rd line area
+
+    const noteOrder = ['C','D','E','F','G','A','B'];
+    const refOctave = 4;
+    const refNoteIdx = noteOrder.indexOf('B');
+
+    const currNoteIdx = noteOrder.indexOf(name);
+    const octaveDiff = octave - refOctave;
+    const noteDiff = currNoteIdx - refNoteIdx;
+    const totalSteps = octaveDiff * 7 + noteDiff;
+
+    const staffPos = refPosition - totalSteps;
+    const y = staffTop + staffPos * (lineSpacing / 2);
+    return y;
+  }
+
+  // Draw notes
+  const startX = Math.max(keySigX + 15, leftMargin + 40);
+  const colors = [
+    '#e74c3c', '#e67e22', '#f1c40f', '#2ecc71',
+    '#3498db', '#9b59b6', '#1abc9c', '#e91e63'
+  ];
+
+  fingerings.forEach((f, i) => {
+    const x = startX + i * noteSpacing;
+    const y = midiToStaffY(f.midi);
+
+    // Ledger lines
+    const staffBottom = staffTop + 4 * lineSpacing;
+    if (y > staffBottom) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+      ctx.lineWidth = 1;
+      for (let ly = staffBottom + lineSpacing; ly <= y + 1; ly += lineSpacing) {
+        ctx.beginPath();
+        ctx.moveTo(x - 10, ly);
+        ctx.lineTo(x + 10, ly);
+        ctx.stroke();
+      }
+    }
+    if (y < staffTop) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+      ctx.lineWidth = 1;
+      for (let ly = staffTop - lineSpacing; ly >= y - 1; ly -= lineSpacing) {
+        ctx.beginPath();
+        ctx.moveTo(x - 10, ly);
+        ctx.lineTo(x + 10, ly);
+        ctx.stroke();
+      }
+    }
+
+    // Stem
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = 1.5;
+    const stemUp = y > staffTop + 2 * lineSpacing;
+    ctx.beginPath();
+    if (stemUp) {
+      ctx.moveTo(x + 7, y);
+      ctx.lineTo(x + 7, y - 35);
+    } else {
+      ctx.moveTo(x - 7, y);
+      ctx.lineTo(x - 7, y + 35);
+    }
+    ctx.stroke();
+
+    // Note head
+    const color = colors[i % colors.length];
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 6;
+    ctx.beginPath();
+    ctx.ellipse(x, y, 7, 5, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Note name below
+    ctx.fillStyle = '#888';
+    ctx.font = '10px Georgia';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(f.noteName, x, height - 30);
+
+    // Finger number
+    ctx.fillStyle = '#666';
+    ctx.font = '9px Georgia';
+    ctx.fillText(f.position === 0 ? '0' : f.position.toString(), x, height - 16);
+  });
+}
+
+function update() {
+  const key = document.getElementById('keySelect').value;
+  const scaleType = document.getElementById('scaleSelect').value;
+  const numOctaves = parseInt(document.getElementById('octaveSelect').value);
+
+  const fingerings = getFingeringsForScale(key, scaleType, numOctaves);
+  drawFingerboard(fingerings);
+  drawNotation(fingerings, key, scaleType);
+
+  const useFlats = USE_FLATS.has(key);
+  const noteNames = fingerings.map(f => f.noteName).join(' – ');
+  document.getElementById('noteNames').textContent = noteNames;
+}
+
+// Populate key select
+const keySelect = document.getElementById('keySelect');
+KEYS.forEach(k => {
+  const opt = document.createElement('option');
+  opt.value = k;
+  opt.textContent = k + ' ' + (USE_FLATS.has(k) ? '♭' : (k.includes('#') ? '♯' : ''));
+  keySelect.appendChild(opt);
+});
+keySelect.value = 'G';
+
+document.getElementById('keySelect').addEventListener('change', update);
+document.getElementById('scaleSelect').addEventListener('change', update);
+document.getElementById('octaveSelect').addEventListener('change', update);
+
+// ── Audio Engine ──
+let audioCtx = null;
+function getAudioCtx() {
+  if (!audioCtx) audioCtx = new AudioContext();
+  return audioCtx;
+}
+
+function midiToFreq(midi) {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+function playNote(midi, duration = 0.6) {
+  const ctx = getAudioCtx();
+  const freq = midiToFreq(midi);
+  const now = ctx.currentTime;
+
+  const masterGain = ctx.createGain();
+  masterGain.connect(ctx.destination);
+  masterGain.gain.setValueAtTime(0, now);
+  masterGain.gain.linearRampToValueAtTime(0.3, now + 0.05);
+  masterGain.gain.setValueAtTime(0.3, now + duration * 0.6);
+  masterGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+  // Violin-like timbre: fundamental + harmonics with bowed-string ratios
+  const harmonics = [1, 2, 3, 4, 5, 6];
+  const gains =     [1, 0.6, 0.4, 0.25, 0.15, 0.08];
+
+  harmonics.forEach((h, i) => {
+    if (freq * h > 10000) return;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = i === 0 ? 'sawtooth' : 'sine';
+    osc.frequency.setValueAtTime(freq * h, now);
+    // Slight vibrato on fundamental
+    if (i === 0) {
+      const vibrato = ctx.createOscillator();
+      const vibratoGain = ctx.createGain();
+      vibrato.frequency.setValueAtTime(5.5, now);
+      vibratoGain.gain.setValueAtTime(freq * 0.003, now);
+      vibrato.connect(vibratoGain);
+      vibratoGain.connect(osc.frequency);
+      vibrato.start(now);
+      vibrato.stop(now + duration + 0.1);
+    }
+    g.gain.setValueAtTime(gains[i] * 0.15, now);
+    osc.connect(g);
+    g.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + duration + 0.1);
+  });
+
+  return duration;
+}
+
+let scalePlaybackTimer = null;
+
+function playScaleSequence() {
+  if (scalePlaybackTimer) {
+    clearTimeout(scalePlaybackTimer);
+    scalePlaybackTimer = null;
+  }
+
+  const key = document.getElementById('keySelect').value;
+  const scaleType = document.getElementById('scaleSelect').value;
+  const numOctaves = parseInt(document.getElementById('octaveSelect').value);
+  const fingerings = getFingeringsForScale(key, scaleType, numOctaves);
+
+  let i = 0;
+  const tempo = 400; // ms between notes
+
+  function next() {
+    if (i >= fingerings.length) {
+      scalePlaybackTimer = null;
+      highlightedNoteIndex = -1;
+      update();
+      return;
+    }
+    highlightedNoteIndex = i;
+    playNote(fingerings[i].midi, tempo / 1000 + 0.15);
+    update();
+    i++;
+    scalePlaybackTimer = setTimeout(next, tempo);
+  }
+  next();
+}
+
+document.getElementById('playScale').addEventListener('click', playScaleSequence);
+
+// ── Click-to-play on canvases ──
+let currentFingerings = [];
+let highlightedNoteIndex = -1;
+
+// Store hit regions for both canvases
+let fingerboardHitRegions = [];
+let notationHitRegions = [];
+
+// Patch drawFingerboard to record hit regions
+const origDrawFingerboard = drawFingerboard;
+drawFingerboard = function(fingerings) {
+  currentFingerings = fingerings;
+  fingerboardHitRegions = [];
+
+  const numPositions = 8;
+  const stringSpacing = 36;
+  const positionHeight = 50;
+  const topMargin = 50;
+  const leftMargin = 50;
+
+  fingerings.forEach((f, i) => {
+    const x = leftMargin + f.stringIdx * stringSpacing;
+    const y = f.position === 0 ? topMargin : topMargin + f.position * positionHeight - positionHeight / 2;
+    fingerboardHitRegions.push({ x, y, radius: 13, index: i, midi: f.midi });
+  });
+
+  origDrawFingerboard(fingerings);
+
+  // Draw highlight ring on active note
+  if (highlightedNoteIndex >= 0 && highlightedNoteIndex < fingerings.length) {
+    const canvas = document.getElementById('fingerboard');
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    const hr = fingerboardHitRegions[highlightedNoteIndex];
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#fff';
+    ctx.shadowBlur = 15;
+    ctx.beginPath();
+    ctx.arc(hr.x, hr.y, 17, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+};
+
+// Patch drawNotation to record hit regions
+const origDrawNotation = drawNotation;
+drawNotation = function(fingerings, key, scaleType) {
+  notationHitRegions = [];
+
+  const noteSpacing = 36;
+  const leftMargin = 70;
+  const staffTop = 60;
+  const lineSpacing = 12;
+
+  const sharpKeys = {'G':1,'D':2,'A':3,'E':4,'B':5,'F#':6};
+  const flatKeys = {'F':1,'Bb':2,'Eb':3,'Ab':4,'Db':5,'Gb':6};
+  let keySigX = leftMargin + 10;
+  if (sharpKeys[key]) keySigX += sharpKeys[key] * 10 + 10;
+  else if (flatKeys[key]) keySigX += flatKeys[key] * 10 + 10;
+  const startX = Math.max(keySigX + 15, leftMargin + 40);
+
+  function midiToStaffY(midi) {
+    const octave = Math.floor(midi / 12) - 1;
+    const noteIdx = midi % 12;
+    let name;
+    if (noteIdx === 1) name = 'C';
+    else if (noteIdx === 3) name = 'D';
+    else if (noteIdx === 6) name = 'F';
+    else if (noteIdx === 8) name = 'G';
+    else if (noteIdx === 10) name = 'A';
+    else name = NOTE_NAMES[noteIdx];
+    const noteOrder = ['C','D','E','F','G','A','B'];
+    const currNoteIdx = noteOrder.indexOf(name);
+    const octaveDiff = octave - 4;
+    const noteDiff = currNoteIdx - noteOrder.indexOf('B');
+    const totalSteps = octaveDiff * 7 + noteDiff;
+    const staffPos = 6 - totalSteps;
+    return staffTop + staffPos * (lineSpacing / 2);
+  }
+
+  fingerings.forEach((f, i) => {
+    const x = startX + i * noteSpacing;
+    const y = midiToStaffY(f.midi);
+    notationHitRegions.push({ x, y, radius: 12, index: i, midi: f.midi });
+  });
+
+  origDrawNotation(fingerings, key, scaleType);
+
+  // Draw highlight ring on active note
+  if (highlightedNoteIndex >= 0 && highlightedNoteIndex < fingerings.length) {
+    const canvas = document.getElementById('notation');
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    const hr = notationHitRegions[highlightedNoteIndex];
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2.5;
+    ctx.shadowColor = '#fff';
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.arc(hr.x, hr.y, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+};
+
+function getCanvasClickPos(canvas, e) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: e.clientX - rect.left,
+    y: e.clientY - rect.top
+  };
+}
+
+function findClickedNote(pos, hitRegions) {
+  for (const hr of hitRegions) {
+    const dx = pos.x - hr.x;
+    const dy = pos.y - hr.y;
+    if (dx * dx + dy * dy <= hr.radius * hr.radius * 2) {
+      return hr;
+    }
+  }
+  return null;
+}
+
+document.getElementById('fingerboard').addEventListener('click', function(e) {
+  const pos = getCanvasClickPos(this, e);
+  const hit = findClickedNote(pos, fingerboardHitRegions);
+  if (hit) {
+    highlightedNoteIndex = hit.index;
+    playNote(hit.midi);
+    update();
+    setTimeout(() => { highlightedNoteIndex = -1; update(); }, 600);
+  }
+});
+
+document.getElementById('notation').addEventListener('click', function(e) {
+  const pos = getCanvasClickPos(this, e);
+  const hit = findClickedNote(pos, notationHitRegions);
+  if (hit) {
+    highlightedNoteIndex = hit.index;
+    playNote(hit.midi);
+    update();
+    setTimeout(() => { highlightedNoteIndex = -1; update(); }, 600);
+  }
+});
+
+update();
+</script>
+
+</body>
+</html>
